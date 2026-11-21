@@ -1,0 +1,12 @@
+# Large data, training runs and outputs
+data/
+runs/
+output/
+
+# Python
+.venv/
+__pycache__/
+.ruff_cache/
+
+# IDE
+.idea/

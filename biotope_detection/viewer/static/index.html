@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Biotope model viewer</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/vendor/geoman/leaflet-geoman.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<aside id="side">
+  <h1>Biotope model viewer</h1>
+
+  <section>
+    <h2>Areas <span id="area-count" class="hint"></span></h2>
+    <input id="area-filter" type="search" placeholder="filter, e.g. leonberg, 487_5480, test">
+    <div id="area-list"></div>
+    <div class="buttons">
+      <button id="select-shown" class="small" title="select every area matching the search">select all</button>
+      <button id="clear-areas" class="small" title="deselect the areas matching the search (all if the search is empty)">deselect all</button>
+    </div>
+    <div class="hint">neighbouring areas are stitched; separate ones get their own frame · ⚙ area settings</div>
+  </section>
+
+  <section>
+    <label>Model
+      <select id="model"></select>
+    </label>
+    <div id="model-info" class="hint"></div>
+  </section>
+
+  <section>
+    <h2>Background</h2>
+    <div id="layers" class="radio-row"></div>
+    <label id="cmap-row">Colour scale
+      <select id="cmap">
+        <option value="gray">grey</option>
+        <option value="viridis">viridis</option>
+        <option value="magma">magma</option>
+        <option value="Blues">blues</option>
+        <option value="Greens">greens</option>
+        <option value="terrain">terrain</option>
+      </select>
+    </label>
+    <div id="layer-info" class="hint"></div>
+  </section>
+
+  <section>
+    <h2>Masks</h2>
+    <label class="check needs-model"><input type="checkbox" id="show-pred" checked> model prediction</label>
+    <label class="check"><input type="checkbox" id="show-truth"> real mask</label>
+    <label class="check needs-model"><input type="checkbox" id="show-errors"> correct / wrong (green / red)</label>
+    <label>Opacity <span id="opacity-val">0.45</span>
+      <input type="range" id="opacity" min="0" max="1" step="0.05" value="0.45">
+    </label>
+    <label class="check"><input type="checkbox" id="biotopes-only"> biotopes only (hide land use)</label>
+    <label class="check"><input type="checkbox" id="show-hand" checked> hand labels (outlined polygons)</label>
+    <label class="check"><input type="checkbox" id="show-parcels"> parcel boundaries (ALKIS, white lines)</label>
+    <label class="check" id="trees-row"><input type="checkbox" id="show-trees"> orchard trees (LUBW survey, yellow dots)</label>
+    <div class="hint">the real mask includes the hand labels</div>
+  </section>
+
+  <section id="label-section">
+    <h2>Hand labelling <button id="label-mode" class="small">label mode: off</button></h2>
+    <div id="label-controls">
+      <label>Label for new polygons
+        <select id="new-label"></select>
+      </label>
+      <div class="buttons"><button id="draw" class="small">draw new polygon (D)</button></div>
+      <div class="hint"><kbd>D</kbd> draw (again) · click the corners · <kbd>Enter</kbd> or the first corner closes ·
+        <kbd>↑</kbd> <kbd>↓</kbd> label · <kbd>Enter</kbd> save · <kbd>D</kbd> save and draw the next · <kbd>Esc</kbd> cancel</div>
+      <div class="radio-row" style="margin-top:6px">click on the map takes the region from:
+        <label class="needs-model"><input type="radio" name="pick" id="pick-prediction" value="prediction" checked> prediction</label>
+        <label><input type="radio" name="pick" id="pick-truth" value="truth"> real mask</label>
+      </div>
+      <div class="hint">click a hand polygon to select it: drag its corners, drag it, change its label</div>
+    </div>
+    <div id="tiles-box"></div>
+  </section>
+
+  <section class="needs-model">
+    <h2>Biotope bias <span id="bias-val">0.0</span></h2>
+    <input type="range" id="bias" min="-2" max="4" step="0.1" value="0">
+    <div class="hint">added to the biotope scores: probabilities × <span id="bias-factor">1.0</span></div>
+  </section>
+
+  <section class="needs-model" id="post-section">
+    <h2>Prediction clean-up <button id="post-toggle" class="small" title="switch all clean-up steps on / off (P)">on</button></h2>
+    <label class="check"><input type="checkbox" id="tta"> test-time augmentation (8 rotations / mirrors)</label>
+    <div class="hint">a separate prediction per area, ~8 × slower, cached separately</div>
+    <label class="check"><input type="checkbox" id="pp-smooth"> smooth probabilities, σ <span id="pp-smooth-val"></span> m</label>
+    <input type="range" id="pp-smooth-m" min="0.4" max="4" step="0.2">
+    <label class="check"><input type="checkbox" id="pp-min"> minimum patch size per label</label>
+    <label class="check"><input type="checkbox" id="pp-simplify"> simplify outlines, tolerance <span id="pp-tol-val"></span> m</label>
+    <input type="range" id="pp-tol" min="0.4" max="5" step="0.2">
+    <details id="pp-details"><summary>per label: minimum size (m²), simplify outline</summary>
+      <div id="pp-table"></div>
+      <button id="pp-reset" class="small">reset clean-up to defaults</button>
+    </details>
+    <div class="hint" id="post-hint"><kbd>P</kbd> switches the clean-up on / off to compare with the raw prediction</div>
+  </section>
+
+  <section>
+    <h2>This area</h2>
+    <div id="stats" class="hint">–</div>
+  </section>
+
+  <section>
+    <h2>Labels <span class="buttons"><button id="labels-all" class="small">select all</button><button id="labels-none" class="small">deselect all</button><button id="reset-colors" class="small">reset colours</button></span></h2>
+    <div class="hint">colour square: change colour · checkbox: show / hide</div>
+    <div id="legend"></div>
+  </section>
+</aside>
+
+<main>
+  <div id="map"></div>
+  <div id="busy" hidden>working…</div>
+  <div id="pred-status" hidden></div>
+  <div id="error" hidden></div>
+  <div id="info" hidden>
+    <button id="info-close" class="small">×</button>
+    <div id="info-body"></div>
+  </div>
+</main>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/vendor/geoman/leaflet-geoman.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

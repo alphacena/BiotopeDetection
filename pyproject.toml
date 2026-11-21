@@ -1,0 +1,69 @@
+[project]
+name = "biotope-detection"
+version = "0.1.0"
+description = "Segmentation of protected biotopes and land use in aerial images of Baden-Württemberg"
+requires-python = ">=3.12"
+# Tested versions are pinned in requirements.txt.
+dependencies = [
+    "fastapi",
+    "geopandas",
+    "matplotlib",
+    "numba",
+    "numpy",
+    "openpyxl",
+    "pandas",
+    "pillow",
+    "pydantic",
+    "pyogrio",
+    "pyproj",
+    "rasterio",
+    "scikit-image",
+    "scipy",
+    "segmentation-models-pytorch",
+    "shapely>=2",
+    "timm",
+    "torch",
+    "uvicorn",
+    "whitebox",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["biotope_detection*"]
+
+[tool.setuptools.package-data]
+"biotope_detection.viewer" = ["static/**/*"]
+
+# Style checks follow the Google Python Style Guide:
+#   ruff format && ruff check
+[tool.ruff]
+line-length = 80
+target-version = "py312"
+extend-exclude = [".venv", "data", "runs", "output"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle
+    "W",
+    "F",   # pyflakes
+    "I",   # import order
+    "N",   # naming
+    "D",   # docstrings
+    "B",   # bugbear
+]
+ignore = [
+    "N803",  # argument names like X_min mirror the maths
+    "N806",
+    "N812",  # torch.nn.functional as F
+    "B905",  # zip() without strict=: lengths are equal by construction
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+force-single-line = true
+known-first-party = ["biotope_detection"]
