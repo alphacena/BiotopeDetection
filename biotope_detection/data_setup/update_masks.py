@@ -13,11 +13,11 @@ import functools
 import pathlib
 
 import numpy as np
-from PIL import Image
 from rasterio.features import rasterize
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import paths
 from biotope_detection.data_setup import download_tiles
 
@@ -37,17 +37,16 @@ def update(sample, landuse_dir, pal, label_pal, combine_only=False):
     """
     # label scheme changed only: rebuild mask.png from the existing source masks
     if combine_only:
-        mask = np.array(Image.open(sample / "mask_landuse.png"))
+        mask = images.read_mask(sample / "mask_landuse.png")
         combined = annotations.combine_masks(
-            mask, np.array(Image.open(sample / "mask_biotope.png"))
+            mask, images.read_mask(sample / "mask_biotope.png")
         )
         download_tiles.write_png(
             combined, sample / "mask.png", sample / "rgb.pgw", label_pal
         )
         return (combined == 0).mean()
     transform = grid.sample_transform(sample / "rgb.pgw")
-    with Image.open(sample / "rgb.png") as im:
-        width, height = im.size
+    height, width = images.png_size(sample / "rgb.png")
     bounds = (
         transform.c,
         transform.f + transform.e * height,
@@ -70,7 +69,7 @@ def update(sample, landuse_dir, pal, label_pal, combine_only=False):
         mask, sample / "mask_landuse.png", sample / "rgb.pgw", pal
     )
     combined = annotations.combine_masks(
-        mask, np.array(Image.open(sample / "mask_biotope.png"))
+        mask, images.read_mask(sample / "mask_biotope.png")
     )
     download_tiles.write_png(
         combined, sample / "mask.png", sample / "rgb.pgw", label_pal

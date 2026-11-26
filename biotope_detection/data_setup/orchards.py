@@ -23,12 +23,12 @@ import numpy as np
 import pandas as pd
 import pyogrio
 import shapely
-from PIL import Image
 from rasterio.features import rasterize
 from scipy import ndimage
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import paths
 
 DIR = paths.DATA_DIR / "orchard_labels"
@@ -77,8 +77,7 @@ def apply_to_mask(sample, mask):
     path = MASKS / f"{pathlib.Path(sample).name}.png"
     if not path.exists():
         return mask
-    with Image.open(path) as im:
-        m = np.asarray(im)
+    m = images.read_mask(path)
     if m.shape != mask.shape:
         m = m[:: m.shape[0] // mask.shape[0], :: m.shape[1] // mask.shape[1]]
     return np.where(m != NO_LABEL, m, mask)
@@ -217,10 +216,8 @@ def sample_labels(sample, polys, split_acker):
         uint8 labels (NO_LABEL elsewhere), or None if empty.
     """
     sample = pathlib.Path(sample)
-    with Image.open(sample / "mask_landuse.png") as im:
-        lu = np.asarray(im)
-    with Image.open(sample / "mask_biotope.png") as im:
-        bio = np.asarray(im)
+    lu = images.read_mask(sample / "mask_landuse.png")
+    bio = images.read_mask(sample / "mask_biotope.png")
     transform = grid.sample_transform(sample / "rgb.pgw")
     ids = rasterize(
         [(p, i + 1) for i, p in enumerate(polys)],
@@ -314,10 +311,8 @@ def tile_labels(args):
             continue
         total += npx
         out = MASKS / f"{pathlib.Path(s).name}.png"
-        img = Image.fromarray(np.ascontiguousarray(lab), mode="P")
-        img.putpalette(pal)
         tmp = out.with_name(out.name + ".part.png")
-        img.save(tmp, compress_level=3)
+        images.write_mask(tmp, lab, pal, compress_level=3)
         os.replace(tmp, out)
     return len(samples), total, before - total
 

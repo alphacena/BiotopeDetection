@@ -24,10 +24,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from matplotlib.patches import Patch
-from PIL import Image
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import model as model_lib
 from biotope_detection import paths
 from biotope_detection.evaluation import metrics as metrics_lib
@@ -618,10 +618,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     pal = annotations.palette(annotations.LABELS)
     for arr, name in ((pred, "prediction.png"), (truth, "truth.png")):
-        img = Image.fromarray(arr, mode="P")
-        img.putpalette(pal)
-        img.save(out / name, optimize=True)
-    Image.fromarray(rgb).save(out / "rgb.png")
+        images.write_mask(out / name, arr, pal)
+    images.write_image(out / "rgb.png", rgb)
     m = metrics(pred, truth)
     m["checkpoint"], m["epoch"], m["biotope_bias"] = (
         args.checkpoint,
@@ -644,8 +642,8 @@ def main():
         f"{m['miou_biotope']:.3f}, "
         f"land use {m['miou_landuse']:.3f})",
     )
-    Image.fromarray(overlay(rgb, truth)).save(out / "overlay_truth.png")
-    Image.fromarray(overlay(rgb, pred)).save(out / "overlay_prediction.png")
+    images.write_image(out / "overlay_truth.png", overlay(rgb, truth))
+    images.write_image(out / "overlay_prediction.png", overlay(rgb, pred))
     overlay_figure(
         rgb,
         truth,

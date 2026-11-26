@@ -24,13 +24,13 @@ import zipfile
 
 import numpy as np
 import rasterio
-from PIL import Image
 from rasterio.fill import fillnodata
 from rasterio.io import MemoryFile
 from rasterio.warp import Resampling
 from rasterio.warp import reproject
 
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import paths
 
 DOM1_URL = "https://opengeodata.lgl-bw.de/data/dom1"
@@ -131,9 +131,9 @@ def to_png(arr, lo, hi, path, pgw):
     tmp = path.with_name(
         path.name + ".part"
     )  # an interrupted run leaves no truncated png
-    Image.fromarray(
-        np.nan_to_num(scaled, nan=0).round().astype("uint8"), mode="L"
-    ).save(tmp, format="PNG")
+    images.write_image(
+        tmp, np.nan_to_num(scaled, nan=0).round().astype("uint8")
+    )
     tmp.rename(path)
     shutil.copy(pgw, path.with_suffix(".pgw"))
 
@@ -167,8 +167,7 @@ def add_channels(sample, data, dom_tifs, out=None, channels=TERRAIN):
     sample, out = pathlib.Path(sample), pathlib.Path(out or sample)
     pgw = sample / "rgb.pgw"
     transform = grid.sample_transform(pgw)
-    with Image.open(sample / "rgb.png") as im:
-        shape = im.size[::-1]
+    shape = images.png_size(sample / "rgb.png")
     e, n = grid.tile_of(sample)
     arrays = {}
     for name, folder in (("dem", "dgm1"), ("hand", "hand"), ("twi", "twi")):

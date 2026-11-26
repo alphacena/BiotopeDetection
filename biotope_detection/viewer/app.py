@@ -17,7 +17,6 @@ import collections
 import concurrent.futures
 import functools
 import hashlib
-import io
 import json
 import pathlib
 import re
@@ -37,7 +36,6 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
 from pydantic import BaseModel
 from pyproj import Transformer
 from rasterio.features import rasterize
@@ -52,6 +50,7 @@ from shapely.validation import make_valid
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import manual_labels as ml
 from biotope_detection import model as model_lib
 from biotope_detection import paths
@@ -333,8 +332,7 @@ def read_reduced(sample, name):
     Returns:
         Array of the layer.
     """
-    with Image.open(sample / LAYERS[name]) as im:
-        return np.asarray(im.reduce(2))
+    return images.halve(images.read_image(sample / LAYERS[name]))
 
 
 def load_layer(samples, transforms, name):
@@ -353,12 +351,8 @@ def load_layer(samples, transforms, name):
     )
     levels = [predict.mosaic(parts, transforms)]
     while min(levels[-1].shape[:2]) > TILE:
-        im = Image.fromarray(levels[-1])
-        levels.append(
-            np.asarray(
-                im.crop((0, 0, im.width // 2 * 2, im.height // 2 * 2)).reduce(2)
-            )
-        )
+        h, w = levels[-1].shape[:2]
+        levels.append(images.halve(levels[-1][: h // 2 * 2, : w // 2 * 2]))
     return levels
 
 
@@ -1249,24 +1243,38 @@ ERROR_PALETTE = [0, 0, 0, 40, 200, 80, 230, 40, 40] + [0] * 759
 ERROR_ALPHA = [0, 255, 255] + [0] * 253
 
 
-def encode(img, fmt, **kw):
-    """Encodes an image as HTTP response.
+def image_response(data, fmt):
+    """Wraps encoded image bytes as HTTP response.
 
     Args:
-        img: PIL image.
-        fmt: Image format.
-        **kw: Options for PIL save.
+        data: Encoded image.
+        fmt: Image format ("jpeg" or "png").
 
     Returns:
         Response with caching header.
     """
-    buf = io.BytesIO()
-    img.save(buf, format=fmt, **kw)
     return Response(
-        buf.getvalue(),
-        media_type=f"image/{fmt.lower()}",
+        data,
+        media_type=f"image/{fmt}",
         headers={"Cache-Control": "max-age=600"},
     )
+
+
+def mask_tile(mask, palette, alpha):
+    """Encodes a label tile as palette PNG response.
+
+    Args:
+        mask: uint8 array of palette indices.
+        palette: Flat list of 256 x RGB values.
+        alpha: Alpha per palette entry.
+
+    Returns:
+        Response with caching header.
+    """
+    data = images.encode_mask(
+        mask, palette, transparency=bytes(alpha), compress_level=1
+    )
+    return image_response(data, "png")
 
 
 def tile_pixels(view, z, tx, ty):
@@ -1360,7 +1368,7 @@ def tile(
                     else np.repeat(v[..., None], 3, axis=2)
                 )
             out[np.ix_(oy, ox)] = v
-        return encode(Image.fromarray(out), "JPEG", quality=88)
+        return image_response(images.encode_jpeg(out, quality=88), "jpeg")
     hidden_set = {int(h) for h in hidden.split(",") if h}
     post = post_settings(post)
     out = np.zeros((TILE, TILE), np.uint8)
@@ -1431,31 +1439,18 @@ def tile(
                     & np.isin(pred, list(hidden_set))
                 ] = 0
             out[np.ix_(oy, ox)] = e
-    img = Image.fromarray(out, mode="P")
     if kind == "parcels":
-        img.putpalette([0, 0, 0, 255, 255, 255] + [0] * 762)
-        return encode(
-            img,
-            "PNG",
-            transparency=bytes([0, 200] + [0] * 254),
-            compress_level=1,
+        return mask_tile(
+            out, [0, 0, 0, 255, 255, 255] + [0] * 762, [0, 200] + [0] * 254
         )
     if kind == "trees":
-        img.putpalette([0, 0, 0, 255, 230, 0] + [0] * 762)
-        return encode(
-            img,
-            "PNG",
-            transparency=bytes([0, 255] + [0] * 254),
-            compress_level=1,
+        return mask_tile(
+            out, [0, 0, 0, 255, 230, 0] + [0] * 762, [0, 255] + [0] * 254
         )
     if kind == "errors":
-        img.putpalette(ERROR_PALETTE)
-        return encode(
-            img, "PNG", transparency=bytes(ERROR_ALPHA), compress_level=1
-        )
+        return mask_tile(out, ERROR_PALETTE, ERROR_ALPHA)
     pal, alpha = label_palette(json.loads(colors), hidden_set)
-    img.putpalette(pal)
-    return encode(img, "PNG", transparency=bytes(alpha), compress_level=1)
+    return mask_tile(out, pal, alpha)
 
 
 # ---------------------------------------------------------------- statistics

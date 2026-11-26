@@ -24,11 +24,11 @@ import uuid
 
 import numpy as np
 import shapely.geometry
-from PIL import Image
 from rasterio import features as rio_features
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import paths
 
 DIR = paths.DATA_DIR / "manual_labels"
@@ -184,9 +184,8 @@ def sample_transform_and_shape(sample):
     Returns:
         Tuple (affine transform, (height, width)).
     """
-    with Image.open(pathlib.Path(sample) / "mask.png") as im:
-        w, h = im.size
-    return grid.sample_transform(pathlib.Path(sample) / "rgb.pgw"), (h, w)
+    shape = images.png_size(pathlib.Path(sample) / "mask.png")
+    return grid.sample_transform(pathlib.Path(sample) / "rgb.pgw"), shape
 
 
 def update_sample_masks(samples, features=None):
@@ -209,10 +208,8 @@ def update_sample_masks(samples, features=None):
         if m is None:
             out.unlink(missing_ok=True)
             continue
-        img = Image.fromarray(m, mode="P")
-        img.putpalette(pal)
         tmp = out.with_name(out.name + ".part.png")
-        img.save(tmp, optimize=False, compress_level=3)
+        images.write_mask(tmp, m, pal, compress_level=3)
         os.replace(tmp, out)
 
 
@@ -229,8 +226,7 @@ def apply_to_mask(sample, mask):
     path = MASKS / f"{pathlib.Path(sample).name}.png"
     if not path.exists():
         return mask
-    with Image.open(path) as im:
-        m = np.asarray(im)
+    m = images.read_mask(path)
     if m.shape != mask.shape:  # e.g. a mask read at reduced resolution
         m = m[:: m.shape[0] // mask.shape[0], :: m.shape[1] // mask.shape[1]]
     return np.where(m != NO_LABEL, m, mask)

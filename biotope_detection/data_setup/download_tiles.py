@@ -28,13 +28,13 @@ import zipfile
 import numpy as np
 import pandas as pd
 import rasterio
-from PIL import Image
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import paths
 from biotope_detection.data_setup import channels
 
@@ -185,15 +185,15 @@ def write_png(arr, path, tfw, pal=None):
         arr: Image array.
         path: Target PNG.
         tfw: World file copied as .pgw.
-        pal: Palette for a "P" image, or None.
+        pal: Palette if arr is a label mask, else None.
     """
-    img = Image.fromarray(arr, mode="P" if pal else None)
-    if pal:
-        img.putpalette(pal)
     tmp = path.with_name(
         path.name + ".part"
     )  # an interrupted run leaves no truncated png
-    img.save(tmp, format="PNG", optimize=True)
+    if pal:
+        images.write_mask(tmp, arr, pal)
+    else:
+        images.write_image(tmp, arr, compress_level=9)
     tmp.rename(path)
     shutil.copy(tfw, path.with_suffix(".pgw"))
 

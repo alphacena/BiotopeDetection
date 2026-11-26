@@ -19,10 +19,10 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
-from PIL import Image
 
 from biotope_detection import annotations
 from biotope_detection import grid
+from biotope_detection import images
 from biotope_detection import manual_labels
 from biotope_detection import paths
 from biotope_detection.data_setup import orchards
@@ -83,8 +83,7 @@ def label_rules(sample, mask):
     hit = mask == TROCKENMAUERN
     if not hit.any():
         return mask
-    with Image.open(pathlib.Path(sample) / "mask_landuse.png") as im:
-        lu = np.asarray(im)
+    lu = images.read_mask(pathlib.Path(sample) / "mask_landuse.png")
     if lu.shape != mask.shape:
         lu = lu[
             :: lu.shape[0] // mask.shape[0], :: lu.shape[1] // mask.shape[1]
@@ -105,8 +104,7 @@ def read_mask(sample, stride=1, hand=True):
     Returns:
         uint8 label mask.
     """
-    with Image.open(pathlib.Path(sample) / "mask.png") as im:
-        m = np.asarray(im)
+    m = images.read_mask(pathlib.Path(sample) / "mask.png")
     m = orchards.apply_to_mask(sample, label_rules(sample, m))
     if hand:
         m = manual_labels.apply_to_mask(sample, m)
@@ -179,8 +177,7 @@ def load_sample(sample, channels=CHANNELS):
     for c in ordered(channels):
         name, band = SOURCE[c]
         if name not in files:
-            with Image.open(pathlib.Path(sample) / name) as im:
-                files[name] = np.asarray(im)
+            files[name] = images.read_image(pathlib.Path(sample) / name)
         out.append(files[name] if band is None else files[name][:, :, band])
     return np.stack(out), read_mask(sample)
 

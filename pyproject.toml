@@ -10,6 +10,7 @@ dependencies = [
     "matplotlib",
     "numba",
     "numpy",
+    "opencv-python-headless",
     "openpyxl",
     "pandas",
     "pillow",
