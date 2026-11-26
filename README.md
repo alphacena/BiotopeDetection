@@ -284,8 +284,6 @@ pip install -r requirements.txt   # tested versions
 pip install -e .                  # makes `python -m biotope_detection...` work anywhere
 ```
 
-`species/sources.py` additionally needs `pdftotext` (`apt install poppler-utils`).
-
 ## Data sources
 
 All geodata uses ETRS89 / UTM zone 32N (EPSG:25832).
@@ -303,12 +301,6 @@ All geodata uses ETRS89 / UTM zone 32N (EPSG:25832).
 
 LGL Open GeoData is published under the Datenlizenz Deutschland – Namensnennung
 2.0; check the terms of each provider before redistributing data.
-
-The **species lookup** in the viewer (optional) additionally uses the LGRB soil
-map BK50 (`data/lgrb_geodaten_dBK50/*.zip`, manual), EIVE 1.0 plant indicator
-values, the LUBW target species concept (ZAK) spreadsheets and FFH habitat type
-pages, the LUBW biotope mapping manual (PDF), GBIF occurrence counts and BKG
-VG250 municipalities (all in `data/species/`).
 
 ## Data preparation
 
@@ -412,8 +404,7 @@ The viewer lists every `runs/*/checkpoints/best.pt` and all prepared areas.
 Predictions run in the background (~10–15 s per 2 km area on the GPU) and are
 cached in `output/viewer_cache/`. The page offers the biotope bias, test-time
 augmentation, clean-up (smoothing, minimum patch size, outline
-simplification), per-area metrics, the expected species at a click and
-drawing of hand labels.
+simplification), per-area metrics and drawing of hand labels.
 
 **Command line prediction** of whole samples (writes label PNGs, overlays and
 metrics):
@@ -460,7 +451,6 @@ biotope_detection/
 ├── inference/
 │   ├── predict.py            whole-area prediction with context and blending
 │   └── postprocess.py        clean-up of label maps
-├── species/                  expected plants and animals per biotope type and site
 └── viewer/                   FastAPI server and web page
 ```
 

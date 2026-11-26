@@ -4,8 +4,8 @@ Shows 2 km areas (reference, examples, all training tiles) with the aerial
 image, terrain channels, the real mask and the prediction of any trained
 model. Predictions run in a background queue and are cached on disk
 (output/viewer_cache). The page offers a biotope bias, clean-up settings
-(postprocess.py), per-area statistics, the expected species at a click
-(species/lookup.py) and drawing of hand labels (manual_labels.py).
+(postprocess.py), per-area statistics and drawing of hand labels
+(manual_labels.py).
 
 Usage:
     python -m biotope_detection.viewer.app [--port 8000] [--device cpu]
@@ -57,7 +57,6 @@ from biotope_detection import paths
 from biotope_detection.evaluation import metrics
 from biotope_detection.inference import postprocess as pp
 from biotope_detection.inference import predict
-from biotope_detection.species import lookup
 from biotope_detection.training import dataset
 
 STATIC = pathlib.Path(__file__).parent / "static"
@@ -95,9 +94,6 @@ LAND = np.array(
 BACKGROUND = (51, 51, 51)
 
 app = FastAPI()
-SPECIES_LOOKUP = lookup.PointLookup(
-    annotations.LABELS
-)  # expected species for a label at a point (species_lookup.py)
 args = None
 cache_lock, model_lock = threading.RLock(), threading.Lock()
 
@@ -1652,44 +1648,6 @@ def pixel(
     return out
 
 
-@app.get("/api/view/{view_id}/species")
-def species(
-    view_id: str,
-    x: int,
-    y: int,
-    model: str = "",
-    bias: float = 0.0,
-    post: str = "",
-    source: str = "auto",
-):
-    """Returns the expected plants and animals at a click.
-
-    Args:
-        view_id: View id.
-        x: Column in view px.
-        y: Row in view px.
-        model: Model id.
-        bias: Biotope bias.
-        post: Clean-up settings.
-        source: Label source: auto, prediction or truth.
-
-    Returns:
-        Species lookup result (species/lookup.py).
-    """
-    p = pixel(view_id, x, y, model, bias, post)
-    if source == "truth" or not p.get("top3"):
-        label, src = p["truth"]["id"], "real mask"
-    else:
-        label, src = (
-            (p["shown"]["id"], "prediction (cleaned up)")
-            if p.get("shown")
-            else (p["top3"][0]["id"], "prediction")
-        )
-    out = SPECIES_LOOKUP.at(p["utm_e"], p["utm_n"], label)
-    out["source"] = src
-    return out
-
-
 # ---------------------------------------------------------------- orchard trees
 
 
@@ -2143,9 +2101,6 @@ def main():
         f"({sum(v['bytes'] for v in DISK.values()) / 1e9:.1f} GB)"
     )
     threading.Thread(target=prediction_worker, daemon=True).start()
-    threading.Thread(
-        target=SPECIES_LOOKUP.load, daemon=True
-    ).start()  # species tables, ~30 s
     LABELS_STATE["features"], LABELS_STATE["locks"] = (
         ml.load_polygons(),
         ml.load_locks(),

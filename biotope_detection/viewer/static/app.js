@@ -546,77 +546,11 @@ async function showPixel(x, y) {
     `<tr><td>sample</td><td>${p.sample}<br>pixel (0.2 m) x ${p.sample_x}, y ${p.sample_y}</td></tr>` +
     `<tr><td>UTM 32N (EPSG:25832)</td><td>E ${p.utm_e}, N ${p.utm_n}</td></tr>` +
     `<tr><td>WGS84</td><td>${p.lat}, ${p.lon} <a href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank">map</a></td></tr>` +
-    `</table><div id="species-box"></div>` +
+    `</table>` +
     `<table><tr><th>channel</th><th>value</th></tr>${vals}</table>` +
     `<div class="panel-row"><button id="px-area">area settings…</button></div>`;
   $("px-area").addEventListener("click", () => openArea(p.area));
   $("info").hidden = false;
-  showSpecies(x, y, p.top3 ? speciesSource : "truth");
-}
-
-// ------------------------------------------------------------------ expected species at a click
-
-let speciesSource = "auto", speciesRequest = 0;
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const STATUS_TEXT = { "pH mismatch": "soil pH does not fit", "not recorded in region": "no records in the region",
-  "unrated": "no indicator values" };
-
-async function showSpecies(x, y, source) {
-  const box = $("species-box");
-  if (!box) return;
-  const req = ++speciesRequest;
-  box.innerHTML = `<h3>Expected species</h3><div class="hint">loading… (first time: species tables, ~30 s)</div>`;
-  let s;
-  try {
-    s = await call(`/api/view/${view.view}/species?x=${x}&y=${y}&model=${q(modelId())}&bias=${state.bias}` +
-                   `&post=${q(postParam())}&source=${source}`);
-  } catch (e) { if (req === speciesRequest) box.innerHTML = `<h3>Expected species</h3><div class="hint">${esc(e.message)}</div>`; return; }
-  if (req !== speciesRequest || !$("species-box")) return;
-  const toggle = state.model ? `<div class="radio-row hint">for: ` +
-    ["auto", "truth"].map((v) => `<label><input type="radio" name="sp-src" value="${v}" ${source === v ? "checked" : ""}>` +
-      `${v === "auto" ? "prediction" : "real mask"}</label>`).join(" ") + `</div>` : "";
-  let html = `<h3>Expected species</h3>${toggle}`;
-  if (s.error) { box.innerHTML = html + `<div class="hint">${esc(s.error)}</div>`; bindSpeciesToggle(x, y); return; }
-  if (!s.types) { box.innerHTML = html + `<div class="hint">${esc(s.note || "no label here")}</div>`; bindSpeciesToggle(x, y); return; }
-  html += `<div>from ${esc(s.source)}: ${swatch(s.label)}${s.label} ${esc(s.label_name)}</div>`;
-  if (s.type) {
-    const alt = s.types.slice(1).filter((t) => t.prob >= 0.05)
-      .map((t) => `${t.code ? t.code + " " : ""}${esc(t.name)} ${pct(t.prob)}`).join("; ");
-    html += `<div><b>Biotope type:</b> ${s.type.code ? s.type.code + " " : ""}${esc(s.type.name)}` +
-      ` <span class="hint">${pct(s.type.prob)}</span></div>` + (alt ? `<div class="hint">alternatives: ${alt}</div>` : "");
-  }
-  const st = s.site;
-  html += `<div class="hint">${esc(s.municipality || "outside Baden-Württemberg")}` +
-    (st ? ` · pH ${esc(st.ph_open_land || "–")} (forest ${esc(st.ph_forest || "–")}) · ${esc(st.moisture)}` +
-          ` · carbonate ${st.carbonate}<br>soil: ${esc(st.soil)}` : " · no soil data") + `</div>`;
-  const ok = (s.flora || []).filter((f) => f.status === "fit" || f.status === "unrated");
-  const no = (s.flora || []).filter((f) => !(f.status === "fit" || f.status === "unrated"));
-  const plant = (f) => `<li><i>${esc(f.name)}</i>${f.de ? " – " + esc(f.de) : ""}` +
-    (f.status !== "fit" ? ` <span class="hint">(${STATUS_TEXT[f.status] || f.status})</span>` : "") + `</li>`;
-  html += `<details ${ok.length ? "open" : ""}><summary><b>Plants: ${ok.length}</b>` +
-    (s.flora_level === "group" ? ` <span class="hint">(whole biotope group)</span>` : "") + `</summary>` +
-    (ok.length ? `<ul class="species">${ok.map(plant).join("")}</ul>` : `<div class="hint">no characteristic plant list for this type</div>`) +
-    (no.length ? `<details><summary class="hint">unlikely here: ${no.length}</summary><ul class="species">${no.map(plant).join("")}</ul></details>` : "") +
-    `</details>`;
-  const groups = {};
-  (s.fauna || []).forEach((a) => (groups[a.group] = groups[a.group] || []).push(a));
-  const animal = (a) => `<li>${esc(a.de)} <span class="hint"><i>${esc(a.name)}</i>` +
-    `${a.status === "LA" ? " · state target species, highest priority" : ""}</span></li>`;
-  html += `<details open><summary><b>Target animals: ${(s.fauna || []).length}</b></summary>` +
-    (Object.keys(groups).length ? Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([g, list]) =>
-      `<details><summary>${esc(g)} (${list.length})</summary><ul class="species">${list.map(animal).join("")}</ul></details>`).join("")
-      : `<div class="hint">none in the habitat types here</div>`) +
-    (s.habitat_types?.length ? `<div class="hint">habitat structure types: ${s.habitat_types.map((t) => `<span title="${esc(t.name)}">${t.code}</span>`).join(", ")}</div>` : "") +
-    `</details>`;
-  box.innerHTML = html;
-  bindSpeciesToggle(x, y);
-}
-
-function bindSpeciesToggle(x, y) {
-  document.querySelectorAll('input[name="sp-src"]').forEach((r) => r.addEventListener("change", () => {
-    speciesSource = r.value;
-    showSpecies(x, y, speciesSource);
-  }));
 }
 
 init().catch((e) => showError(e.message));

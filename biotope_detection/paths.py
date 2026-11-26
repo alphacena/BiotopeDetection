@@ -16,7 +16,6 @@ BIOTOPE_DIR = DATA_DIR / "BiotopeLandesweit"
 LANDUSE_DIR = DATA_DIR / "Landnutzung"
 PARCEL_DIR = DATA_DIR / "Flurstuecke"
 SMALL_WATER_DIR = DATA_DIR / "Kleingewaesser"
-SPECIES_DIR = DATA_DIR / "species"
 RUNS_DIR = PROJECT_ROOT / "runs"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 # LUBW orchard tree survey (Streuobsterhebung), downloaded manually.

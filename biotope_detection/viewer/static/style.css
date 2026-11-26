@@ -70,8 +70,3 @@ kbd { border: 1px solid #aaa; border-bottom-width: 2px; border-radius: 3px; padd
 #pp-table input[type=number] { width: 58px; }
 #pp-table .head { color: #666; font-size: 11px; }
 details summary { cursor: pointer; margin: 4px 0; }
-#info ul.species { margin: 2px 0 6px; padding-left: 16px; }
-#info ul.species li { margin: 1px 0; }
-#info details { margin: 4px 0; }
-#info details details { margin-left: 8px; }
-#info summary { cursor: pointer; }
