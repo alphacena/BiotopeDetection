@@ -201,10 +201,6 @@ def main():
 
     # ---------------- flora per biotope (computed per unique profile)
     # ----------------
-    def join(names):
-        """Joins species names with "; "."""
-        return "; ".join(names)
-
     bio["krs"] = bio.ags.str[:5]
     prof_cols = ["code", "R_lo_l", "R_hi_l", "krs"]
     bio["flora_id"] = (
@@ -227,7 +223,7 @@ def main():
         agg[r.flora_id] = dict(
             n_flora_type=len(res),
             n_flora=len(ok),
-            flora=join(ok),
+            flora="; ".join(ok),
             flora_level=level,
         )
         flora_rows += [(r.flora_id, n, st) for n, st in res.items()]
@@ -268,7 +264,7 @@ def main():
         fauna_rows += [(r.fauna_id, n) for n in names]
         fau[r.fauna_id] = dict(
             n_fauna=len(names),
-            fauna=join(names),
+            fauna="; ".join(names),
             fauna_groups=", ".join(f"{g} {k}" for g, k in groups.items()),
             n_fauna_LA=int((zak_info.reindex(names).STATUS == "LA").sum()),
         )

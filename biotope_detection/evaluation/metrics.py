@@ -45,6 +45,33 @@ def update_confusion(conf, pred, target):
     conf += torch.bincount(idx, minlength=n**2).reshape(n, n)
 
 
+def finite_or_none(v):
+    """Converts a metric to float, None if undefined.
+
+    Args:
+        v: Metric value or None.
+
+    Returns:
+        Float, or None for None, NaN and infinite values.
+    """
+    return None if v is None or not np.isfinite(v) else float(v)
+
+
+def mean_iou(iou, present, labels):
+    """Mean IoU over the given labels present in the data.
+
+    Args:
+        iou: IoU per label.
+        present: Boolean per label, True if it occurs in the data.
+        labels: Labels to average over.
+
+    Returns:
+        Mean IoU, NaN if none of the labels is present.
+    """
+    sel = [label for label in labels if present[label]]
+    return float(np.nanmean(iou[sel])) if sel else float("nan")
+
+
 def metrics_from_confusion(conf):
     """Computes summary and per-class metrics.
 
@@ -65,20 +92,14 @@ def metrics_from_confusion(conf):
         f1 = 2 * precision * recall / (precision + recall)
     present = true > 0
     present[dataset.IGNORE] = False
-
-    def mean_over(labels):
-        """Mean IoU over the given labels present in the data."""
-        sel = [label for label in labels if present[label]]
-        return float(np.nanmean(iou[sel])) if sel else float("nan")
-
     macro_f1 = float("nan")
     if present.any():
         macro_f1 = float(np.nanmean(np.nan_to_num(f1[present])))
     return {
         "pixel_acc": float(tp[1:].sum() / max(1, true[1:].sum())),
-        "miou": mean_over(range(1, dataset.NUM_CLASSES)),
-        "miou_biotope": mean_over(annotations.BIOTOPE_LABELS),
-        "miou_landuse": mean_over(LANDUSE_LABELS),
+        "miou": mean_iou(iou, present, range(1, dataset.NUM_CLASSES)),
+        "miou_biotope": mean_iou(iou, present, annotations.BIOTOPE_LABELS),
+        "miou_landuse": mean_iou(iou, present, LANDUSE_LABELS),
         "macro_f1": macro_f1,
         "per_class": {
             "iou": iou,

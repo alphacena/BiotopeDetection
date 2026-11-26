@@ -158,6 +158,28 @@ def _biotope_areas(grid, biotope_dir):
     return areas.reindex(grid.index, fill_value=0)
 
 
+def take_tile(
+    i, chosen, per_region_count, allowed, xy, region_key, spacing, per_region
+):
+    """Adds a tile and blocks its surroundings and full regions.
+
+    Args:
+        i: Index of the tile.
+        chosen: List of chosen indices, extended in place.
+        per_region_count: Dict region key -> chosen tiles, updated in place.
+        allowed: Boolean array of selectable tiles, updated in place.
+        xy: Tile positions in m.
+        region_key: Region key per tile.
+        spacing: Minimum distance between tiles in m.
+        per_region: Maximum tiles per region.
+    """
+    chosen.append(i)
+    per_region_count[region_key[i]] = per_region_count.get(region_key[i], 0) + 1
+    allowed[np.max(np.abs(xy - xy[i]), axis=1) < spacing] = False
+    if per_region_count[region_key[i]] >= per_region:
+        allowed[region_key == region_key[i]] = False
+
+
 def select(
     grid,
     areas,
@@ -192,21 +214,20 @@ def select(
 
     chosen, per_region_count = [], {}
     allowed = np.ones(len(grid), bool)
-
-    def take(i):
-        """Adds a tile and blocks its surroundings and full regions."""
-        chosen.append(i)
-        per_region_count[region_key[i]] = (
-            per_region_count.get(region_key[i], 0) + 1
-        )
-        allowed[np.max(np.abs(xy - xy[i]), axis=1) < min_spacing * 1000] = False
-        if per_region_count[region_key[i]] >= per_region:
-            allowed[region_key == region_key[i]] = False
-
+    spacing = min_spacing * 1000
     for i in blocked:
-        allowed[np.max(np.abs(xy - xy[i]), axis=1) < min_spacing * 1000] = False
+        allowed[np.max(np.abs(xy - xy[i]), axis=1) < spacing] = False
     for i in existing:
-        take(i)
+        take_tile(
+            i,
+            chosen,
+            per_region_count,
+            allowed,
+            xy,
+            region_key,
+            spacing,
+            per_region,
+        )
     selected_area = (
         a[list(existing)].sum(axis=0)
         if len(existing)
@@ -219,7 +240,16 @@ def select(
         i = int(np.argmax(score))
         if score[i] <= 0:
             break
-        take(i)
+        take_tile(
+            i,
+            chosen,
+            per_region_count,
+            allowed,
+            xy,
+            region_key,
+            spacing,
+            per_region,
+        )
         selected_area += a[i]
     biotope = chosen[n_old:]
 
@@ -232,7 +262,16 @@ def select(
         i = int(np.argmax(dist))
         if dist[i] < 0:
             break
-        take(i)
+        take_tile(
+            i,
+            chosen,
+            per_region_count,
+            allowed,
+            xy,
+            region_key,
+            spacing,
+            per_region,
+        )
     return biotope, chosen[n_old + len(biotope) :]
 
 
@@ -557,7 +596,7 @@ def main():
         f"{args.channels}",
         flush=True,
     )
-    download_pipeline(todo, len(sel), args)
+    TilePipeline(todo, len(sel), args).run()
 
 
 def _tile_cmd(row, stage, channels):
@@ -606,41 +645,52 @@ def _clean(text):
     )
 
 
-def download_pipeline(todo, total, args):
+class TilePipeline:
     """Downloads and processes tiles with overlapping stages.
 
     Download threads fetch raw tiles while processing threads turn finished
     downloads into samples; at most --buffer raw tiles wait on disk.
-
-    Args:
-        todo: List of (index, tile row).
-        total: Total number of selected tiles.
-        args: Parsed command line.
     """
-    jobs = queue.Queue()
-    for item in todo:
-        jobs.put(item)
-    ready = queue.Queue()
-    slots = threading.Semaphore(args.buffer)
-    stop = threading.Event()
-    lock = threading.Lock()
-    attempts = {}
-    stats = {"downloaded": 0, "processed": 0, "failed": [], "dl_s": 0.0}
-    t0 = time.time()
 
-    def downloader():
+    def __init__(self, todo, total, args):
+        """Queues the tiles.
+
+        Args:
+            todo: List of (index, tile row).
+            total: Total number of selected tiles.
+            args: Parsed command line.
+        """
+        self.todo, self.total, self.args = todo, total, args
+        self.jobs = queue.Queue()
+        for item in todo:
+            self.jobs.put(item)
+        self.ready = queue.Queue()
+        self.slots = threading.Semaphore(args.buffer)
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.attempts = {}
+        self.stats = {
+            "downloaded": 0,
+            "processed": 0,
+            "failed": [],
+            "dl_s": 0.0,
+        }
+        self.t0 = time.time()
+
+    def downloader(self):
         """Downloads queued tiles; retries failed ones later."""
-        while not stop.is_set():
+        args, stats = self.args, self.stats
+        while not self.stop.is_set():
             try:
-                k, row = jobs.get_nowait()
+                k, row = self.jobs.get_nowait()
             except queue.Empty:
                 return
             free = shutil.disk_usage(".").free / 1e9
             if free < args.min_free_gb:
                 print(f"stopping: only {free:.0f} GB free", flush=True)
-                stop.set()
+                self.stop.set()
                 return
-            slots.acquire()
+            self.slots.acquire()
             t = time.time()
             r = subprocess.run(
                 _tile_cmd(row, "download", args.channels),
@@ -648,13 +698,14 @@ def download_pipeline(todo, total, args):
                 text=True,
                 cwd=paths.PROJECT_ROOT,
             )
-            with lock:
+            with self.lock:
                 stats["dl_s"] += time.time() - t
                 stats["downloaded"] += 1
             if r.returncode != 0:
-                slots.release()
-                attempts[(row.e, row.n)] = attempts.get((row.e, row.n), 0) + 1
-                n_try = attempts[(row.e, row.n)]
+                self.slots.release()
+                tile = (row.e, row.n)
+                self.attempts[tile] = self.attempts.get(tile, 0) + 1
+                n_try = self.attempts[tile]
                 print(
                     f"\n=== {row.e}_{row.n}: DOWNLOAD FAILED (exit "
                     f"{r.returncode}, attempt {n_try})\n"
@@ -663,69 +714,74 @@ def download_pipeline(todo, total, args):
                 )
                 # E.g. connection gone for a while: wait, retry the tile later.
                 if n_try < 4:
-                    jobs.put((k, row))
+                    self.jobs.put((k, row))
                     time.sleep(60 * n_try)
                 else:
-                    with lock:
+                    with self.lock:
                         stats["failed"].append((row.e, row.n, "download"))
                 continue
-            ready.put((k, row, time.time() - t))
+            self.ready.put((k, row, time.time() - t))
 
-    def processor():
+    def processor(self):
         """Processes downloaded tiles until it gets None."""
+        stats, n_todo = self.stats, len(self.todo)
         while True:
-            item = ready.get()
+            item = self.ready.get()
             if item is None:
                 return
             k, row, dl = item
             t = time.time()
             r = subprocess.run(
-                _tile_cmd(row, "process", args.channels),
+                _tile_cmd(row, "process", self.args.channels),
                 capture_output=True,
                 text=True,
                 cwd=paths.PROJECT_ROOT,
             )
-            slots.release()
-            with lock:
+            self.slots.release()
+            with self.lock:
                 stats["processed"] += 1
                 if r.returncode != 0:
                     stats["failed"].append((row.e, row.n, "process"))
                 n = stats["processed"]
-            hours = (time.time() - t0) / 3600
+            hours = (time.time() - self.t0) / 3600
             print(
-                f"\n=== tile {k + 1}/{total}: {row.e}_{row.n} ({row.split}, "
-                f"{row.kind}), exit {r.returncode} | "
+                f"\n=== tile {k + 1}/{self.total}: {row.e}_{row.n} "
+                f"({row.split}, {row.kind}), exit {r.returncode} | "
                 f"download {dl:.0f} s, processing {time.time() - t:.0f} s | "
-                f"{n}/{len(todo)} done, "
+                f"{n}/{n_todo} done, "
                 f"{n / hours:.0f} tiles/h, ETA "
-                f"{hours / n * (len(todo) - n):.1f} h, waiting "
-                f"{ready.qsize()}, "
+                f"{hours / n * (n_todo - n):.1f} h, waiting "
+                f"{self.ready.qsize()}, "
                 f"{shutil.disk_usage('.').free / 1e9:.0f} GB "
                 f"free\n{_clean(r.stdout + r.stderr)}",
                 flush=True,
             )
 
-    downloaders = [
-        threading.Thread(target=downloader) for _ in range(args.downloads)
-    ]
-    processors = [
-        threading.Thread(target=processor) for _ in range(args.parallel)
-    ]
-    for th in downloaders + processors:
-        th.start()
-    for th in downloaders:
-        th.join()
-    for _ in processors:
-        ready.put(None)
-    for th in processors:
-        th.join()
-    print(
-        f"\nfinished: {stats['processed']} tiles processed in "
-        f"{(time.time() - t0) / 3600:.1f} h, "
-        f"failed: {stats['failed'] or 'none'} (run again to retry; finished "
-        "tiles are skipped)",
-        flush=True,
-    )
+    def run(self):
+        """Runs all download and processing threads until the queue is done."""
+        downloaders = [
+            threading.Thread(target=self.downloader)
+            for _ in range(self.args.downloads)
+        ]
+        processors = [
+            threading.Thread(target=self.processor)
+            for _ in range(self.args.parallel)
+        ]
+        for th in downloaders + processors:
+            th.start()
+        for th in downloaders:
+            th.join()
+        for _ in processors:
+            self.ready.put(None)
+        for th in processors:
+            th.join()
+        print(
+            f"\nfinished: {self.stats['processed']} tiles processed in "
+            f"{(time.time() - self.t0) / 3600:.1f} h, "
+            f"failed: {self.stats['failed'] or 'none'} (run again to retry; "
+            "finished tiles are skipped)",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

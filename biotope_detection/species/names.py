@@ -208,6 +208,28 @@ def districts(cache, key):
     return cache.get(f"{API}/occurrence/search?{q}")
 
 
+def eive_name(row, eive_taxa):
+    """Finds the EIVE taxon of a species row.
+
+    Args:
+        row: Species row with name and accepted name.
+        eive_taxa: Index of EIVE taxon names.
+
+    Returns:
+        EIVE taxon name, or None.
+    """
+    for cand in (
+        row["name"],
+        clean(row["name"]),
+        SYNONYMS.get(row["name"]),
+        row["accepted"],
+        " ".join(str(row["accepted"]).split()[:2]),
+    ):
+        if cand and cand in eive_taxa:
+            return cand
+    return None
+
+
 def main():
     """Resolves all names and writes species.csv and species_districts.csv."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -270,21 +292,7 @@ def main():
         e.TaxonRank.isin(["Species", "Aggregate", "Genus", "Subspecies"])
     ].drop_duplicates("TaxonConcept")
     e = e.set_index("TaxonConcept")
-
-    def eive_name(row):
-        """Finds the EIVE taxon of a species row, or None."""
-        for cand in (
-            row["name"],
-            clean(row["name"]),
-            SYNONYMS.get(row["name"]),
-            row["accepted"],
-            " ".join(str(row["accepted"]).split()[:2]),
-        ):
-            if cand and cand in e.index:
-                return cand
-        return None
-
-    names["eive_name"] = names.apply(eive_name, axis=1)
+    names["eive_name"] = names.apply(eive_name, axis=1, args=(e.index,))
     for src, dst in EIVE_COLS.items():
         names[dst] = names.eive_name.map(e[src])
     # GBIF homonym problems (Sorbus aria -> family, Festuca pratensis -> none):

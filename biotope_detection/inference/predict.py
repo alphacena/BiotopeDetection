@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import concurrent.futures
+import functools
 import json
 import pathlib
 
@@ -205,6 +206,23 @@ def sample_index():
     return _INDEX
 
 
+def load_neighbour(sample, channels):
+    """Loads the input of a neighbouring sample.
+
+    Args:
+        sample: Sample folder.
+        channels: Channel names.
+
+    Returns:
+        Array (C, H, W), or None if a channel is missing there (the caller then
+        keeps the mirrored border).
+    """
+    try:
+        return load_input(sample, channels)[0].numpy()
+    except (OSError, KeyError, ValueError):
+        return None
+
+
 def context_input(samples, channels, margin=MARGIN, workers=8):
     """Builds the model input of a mosaic with a context border.
 
@@ -256,19 +274,10 @@ def context_input(samples, channels, margin=MARGIN, workers=8):
                         (s / f).exists() for f in ("rgb.png", "channels.json")
                     ):
                         need[(i, j)] = s
-
-        def neighbour(item):
-            """Loads a neighbouring sample; None if a channel is missing."""
-            try:
-                return item[0], load_input(item[1], channels)[0].numpy()
-            except (
-                OSError,
-                KeyError,
-                ValueError,
-            ):  # a channel missing there: keep the mirrored border
-                return item[0], None
-
-        for (i, j), v in ex.map(neighbour, need.items()):
+        loaded = ex.map(
+            functools.partial(load_neighbour, channels=channels), need.values()
+        )
+        for (i, j), v in zip(need, loaded):
             if v is None or v.shape != (c, bh, bw):
                 continue
             y0, x0 = (
@@ -341,6 +350,19 @@ def apply_bias(log_probs, biotope_bias):
     return log_probs.argmax(0)
 
 
+def store_labels(pred, biotope_bias, y0, y1, p):
+    """Stores the labels of one row band (predict_mosaic callback).
+
+    Args:
+        pred: Label mosaic, written in place.
+        biotope_bias: Bias added to the biotope labels.
+        y0: First row of the band.
+        y1: Row after the band.
+        p: Probabilities of the band.
+    """
+    pred[y0:y1] = apply_bias(p.clamp_min(1e-12).log(), biotope_bias).numpy()
+
+
 @torch.no_grad()
 def predict_samples(
     model,
@@ -386,11 +408,7 @@ def predict_samples(
         masks.append(mask[::2, ::2])
     rgb, truth = mosaic(rgbs, transforms), mosaic(masks, transforms)
     pred = np.zeros(truth.shape, np.uint8)
-
-    def consume(y0, y1, p):
-        """Stores the labels of one row band."""
-        pred[y0:y1] = apply_bias(p.clamp_min(1e-12).log(), biotope_bias).numpy()
-
+    consume = functools.partial(store_labels, pred, biotope_bias)
     predict_mosaic(
         model, samples, mean, std, device, channels, consume, batch, tta
     )

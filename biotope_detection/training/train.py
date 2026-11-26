@@ -181,6 +181,25 @@ def lr_factor(step, warmup, total):
     return 0.5 * (1 + math.cos(math.pi * progress))
 
 
+def fill_batches(items, batch_size, q):
+    """Endlessly puts stacked, pinned batches into a queue.
+
+    Args:
+        items: Iterator of (x, y, augmentation params) crops.
+        batch_size: Crops per batch.
+        q: Target queue.
+    """
+    while True:
+        xs, ys, ps = zip(*(next(items) for _ in range(batch_size)))
+        q.put(
+            (
+                torch.stack(xs).pin_memory(),
+                torch.stack(ys).pin_memory(),
+                torch.stack(ps).pin_memory(),
+            )
+        )
+
+
 def batched(items, batch_size, prefetch=3):
     """Assembles batches from single crops in a background thread.
 
@@ -196,20 +215,9 @@ def batched(items, batch_size, prefetch=3):
         Pinned tensors (x, y, params) of one batch.
     """
     q = queue.Queue(maxsize=prefetch)
-
-    def fill():
-        """Endlessly puts stacked batches into the queue."""
-        while True:
-            xs, ys, ps = zip(*(next(items) for _ in range(batch_size)))
-            q.put(
-                (
-                    torch.stack(xs).pin_memory(),
-                    torch.stack(ys).pin_memory(),
-                    torch.stack(ps).pin_memory(),
-                )
-            )
-
-    threading.Thread(target=fill, daemon=True).start()
+    threading.Thread(
+        target=fill_batches, args=(items, batch_size, q), daemon=True
+    ).start()
     while True:
         yield q.get()
 

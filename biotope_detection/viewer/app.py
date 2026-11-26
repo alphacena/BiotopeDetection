@@ -15,6 +15,7 @@ Usage:
 import argparse
 import collections
 import concurrent.futures
+import functools
 import hashlib
 import io
 import json
@@ -322,6 +323,20 @@ def area_lock(area_id):
         return area_locks.setdefault(area_id, threading.Lock())
 
 
+def read_reduced(sample, name):
+    """Reads one sample's image layer reduced to 0.4 m.
+
+    Args:
+        sample: Sample folder.
+        name: Layer name (LAYERS).
+
+    Returns:
+        Array of the layer.
+    """
+    with Image.open(sample / LAYERS[name]) as im:
+        return np.asarray(im.reduce(2))
+
+
 def load_layer(samples, transforms, name):
     """Loads one image layer of an area at 0.4 m with zoom levels.
 
@@ -333,13 +348,9 @@ def load_layer(samples, transforms, name):
     Returns:
         List of arrays, full resolution first, each next level halved.
     """
-
-    def one(s):
-        """Reads one sample's layer reduced to 0.4 m."""
-        with Image.open(s / LAYERS[name]) as im:
-            return np.asarray(im.reduce(2))
-
-    parts = list(LOADERS.map(one, samples))
+    parts = list(
+        LOADERS.map(functools.partial(read_reduced, name=name), samples)
+    )
     levels = [predict.mosaic(parts, transforms)]
     while min(levels[-1].shape[:2]) > TILE:
         im = Image.fromarray(levels[-1])
@@ -646,6 +657,19 @@ def result_stamp(area_id, model_id):
     return hit["stamp"] if hit else None
 
 
+def store_summary(res, y0, y1, probs):
+    """Stores the summary of one row band (predict_mosaic callback).
+
+    Args:
+        res: Dict of result arrays, written in place.
+        y0: First row of the band.
+        y1: Row after the band.
+        probs: Probabilities of the band.
+    """
+    for k, v in summarise(probs).items():
+        res[k][..., y0:y1, :] = v
+
+
 def result(area_id, model_id, compute=True, force=False):
     """Returns the model result of an area, computing it if needed.
 
@@ -697,12 +721,6 @@ def result(area_id, model_id, compute=True, force=False):
             "bio_lp": np.zeros((3, h, w), np.float16),
             "p_bio": np.zeros((h, w), np.float16),
         }
-
-        def consume(y0, y1, probs):
-            """Stores the summary of one row band."""
-            for k, v in summarise(probs).items():
-                res[k][..., y0:y1, :] = v
-
         predict.predict_mosaic(
             model,
             AREAS[area_id]["samples"],
@@ -710,7 +728,7 @@ def result(area_id, model_id, compute=True, force=False):
             std,
             args.device,
             channels,
-            consume,
+            functools.partial(store_summary, res),
             tta=model_id.endswith(TTA),
         )
         save_cached(area_id, model_id, res, mtime)
@@ -953,6 +971,39 @@ class ViewRequest(BaseModel):
     areas: list[str]
 
 
+def find_root(parent, i):
+    """Returns the group root of item i (union-find with path halving).
+
+    Args:
+        parent: Parent index per item, updated in place.
+        i: Item index.
+
+    Returns:
+        Index of the root.
+    """
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
+
+
+def bounds(g):
+    """Returns the bounding box of an area.
+
+    Args:
+        g: Area geometry (geo).
+
+    Returns:
+        Tuple (west, south, east, north) in m.
+    """
+    return (
+        g["e"],
+        g["n"] - g["h"] * PIXEL_M,
+        g["e"] + g["w"] * PIXEL_M,
+        g["n"],
+    )
+
+
 def layout(area_ids):
     """Places areas on one canvas.
 
@@ -967,26 +1018,9 @@ def layout(area_ids):
     """
     gs = [geo(a) for a in area_ids]
     parent = list(range(len(gs)))
-
-    def find(i):
-        """Returns the group root of area i (union-find)."""
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    def rect(g):
-        """Returns the bounding box of a group."""
-        return (
-            g["e"],
-            g["n"] - g["h"] * PIXEL_M,
-            g["e"] + g["w"] * PIXEL_M,
-            g["n"],
-        )
-
     for i in range(len(gs)):
         for j in range(i):
-            a, b = rect(gs[i]), rect(gs[j])
+            a, b = bounds(gs[i]), bounds(gs[j])
             same = (
                 abs(a[0] - b[0]) < 1 and abs(a[3] - b[3]) < 1
             )  # the same place twice: kept apart
@@ -997,8 +1031,12 @@ def layout(area_ids):
                 and a[1] <= b[3] + 1
                 and b[1] <= a[3] + 1
             ):
-                ri, rj = find(i), find(j)
-                members = [k for k in range(len(gs)) if find(k) in (ri, rj)]
+                ri, rj = find_root(parent, i), find_root(parent, j)
+                members = [
+                    k
+                    for k in range(len(gs))
+                    if find_root(parent, k) in (ri, rj)
+                ]
                 spots = [
                     (round(gs[k]["e"]), round(gs[k]["n"])) for k in members
                 ]
@@ -1006,7 +1044,7 @@ def layout(area_ids):
                     parent[ri] = rj
     groups = {}
     for i in range(len(gs)):
-        groups.setdefault(find(i), []).append(i)
+        groups.setdefault(find_root(parent, i), []).append(i)
     groups = sorted(groups.values(), key=lambda m: min(m))
     boxes = []
     for m in groups:
@@ -1474,22 +1512,17 @@ def stats(
         return {"missing": missing}
     m = metrics.metrics_from_confusion(conf)
     pc = m["per_class"]
-
-    def nan(v):
-        """Converts a metric to float, None if undefined."""
-        return None if v is None or not np.isfinite(v) else float(v)
-
     return {
         "pixel_acc": m["pixel_acc"],
-        "miou": nan(m["miou"]),
-        "miou_biotope": nan(m["miou_biotope"]),
-        "miou_landuse": nan(m["miou_landuse"]),
+        "miou": metrics.finite_or_none(m["miou"]),
+        "miou_biotope": metrics.finite_or_none(m["miou_biotope"]),
+        "miou_landuse": metrics.finite_or_none(m["miou_landuse"]),
         "biotope_area_pred": bio_pred / n,
         "biotope_area_truth": bio_true / n,
         "missing": missing,
         "per_label": {
             str(label_id): {
-                "iou": nan(pc["iou"][label_id]),
+                "iou": metrics.finite_or_none(pc["iou"][label_id]),
                 "pixels": int(conf[label_id].sum()),
                 "predicted": int(conf[:, label_id].sum()),
             }

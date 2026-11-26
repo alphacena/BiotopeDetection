@@ -69,12 +69,6 @@ def main():
     )
     m = metrics.metrics_from_confusion(conf)
     per_class = m.pop("per_class")
-
-    def value(key, label):
-        """Per-class value as float, None if undefined."""
-        v = per_class[key][label]
-        return float(v) if np.isfinite(v) else None
-
     out = {
         "checkpoint": str(args.checkpoint),
         "epoch": ckpt["epoch"],
@@ -85,7 +79,7 @@ def main():
         **m,
         "per_class": {
             name: {
-                k: value(k, label)
+                k: metrics.finite_or_none(per_class[k][label])
                 for k in ("iou", "precision", "recall", "f1", "support")
             }
             for label, name, *_ in annotations.LABELS[1:]

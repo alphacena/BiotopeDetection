@@ -165,6 +165,18 @@ def ph_to_r(ph):
     return float(np.clip((ph - 3.3) / 0.48, 0, 10))
 
 
+def ph_classes(s):
+    """Returns the pH ranges of the BK50 class keys in a string.
+
+    Args:
+        s: Class keys separated by spaces or commas.
+
+    Returns:
+        List of (pH lo, pH hi) of the known keys.
+    """
+    return [PH[c] for c in re.split(r"[ ,]+", s.strip()) if c in PH]
+
+
 def ph_range(code):
     """Converts a BK50 pH key like '8,6a/(5)' to EIVE R ranges.
 
@@ -182,16 +194,11 @@ def ph_range(code):
         r"\(([^)]*)\)", code.split("/")[1] if "/" in code else ""
     )
     main = re.sub(r"\([^)]*\)", "", top)
-
-    def classes(s):
-        """Returns the pH ranges of the class keys in a string."""
-        return [PH[c] for c in re.split(r"[ ,]+", s.strip()) if c in PH]
-
-    m = classes(main) or classes(" ".join(local))
+    m = ph_classes(main) or ph_classes(" ".join(local))
     if not m:
         return (np.nan,) * 4
     lo, hi = min(r[0] for r in m), max(r[1] for r in m)
-    ext = m + classes(",".join(local))
+    ext = m + ph_classes(",".join(local))
     lo_l, hi_l = min(r[0] for r in ext), max(r[1] for r in ext)
     return ph_to_r(lo), ph_to_r(hi), ph_to_r(lo_l), ph_to_r(hi_l)
 
@@ -561,6 +568,24 @@ class SpeciesData:
         return float(e.R.median()), float(e.M.median())
 
 
+def add_candidate(merged, key, name, w, extra):
+    """Adds one candidate type, summing weights of duplicates.
+
+    Args:
+        merged: Dict key -> (name, weight, extra), updated in place.
+        key: Biotope type code or land use name.
+        name: Display name, None for coded types.
+        w: Weight.
+        extra: Extra ZAK entries.
+    """
+    old = merged.get(key)
+    merged[key] = (
+        name,
+        (old[1] if old else 0) + w,
+        sorted(set((old[2] if old else []) + extra)),
+    )
+
+
 class PointLookup:
     """Expected species at a point for a model label; lazy and thread safe."""
 
@@ -647,44 +672,65 @@ class PointLookup:
             List of (code or None, name, weight, extra ZAK entries).
         """
         merged = {}
-
-        def add(key, name, w, extra):
-            """Adds the candidates of one source id."""
-            if isinstance(key, int):
-                parts = self.detailed(key)
-                if (
-                    len(parts) > 1
-                ):  # group code: its detailed types share the weight
-                    for c in parts:
-                        add_one(c, name, w / len(parts), extra)
-                    return
-            add_one(key, name, w, extra)
-
-        def add_one(key, name, w, extra):
-            """Adds one candidate, summing weights of duplicates."""
-            old = merged.get(key)
-            merged[key] = (
-                name,
-                (old[1] if old else 0) + w,
-                sorted(set((old[2] if old else []) + extra)),
-            )
-
         for sid in self.labels[label][2]:
             sw = SOURCE_WEIGHT.get(sid, 1.0)
             if sid >= 100:
                 for c, w in self.priors.get(sid - 100, {}).items():
-                    add(int(c), None, sw * w, [])
+                    self._add_candidate(merged, int(c), None, sw * w, [])
             elif sid in LANDUSE:
                 name, codes, extra = LANDUSE[sid]
                 total = sum(codes.values()) or 1
                 for c, w in codes.items():
-                    add(c, None, sw * w / total, extra.split())
+                    self._add_candidate(
+                        merged, c, None, sw * w / total, extra.split()
+                    )
                 if not codes:
-                    add(name, name, sw, extra.split())
+                    self._add_candidate(merged, name, name, sw, extra.split())
         return [
             (k if isinstance(k, int) else None, nm, w, ex)
             for k, (nm, w, ex) in merged.items()
         ]
+
+    def _add_candidate(self, merged, key, name, w, extra):
+        """Adds the candidates of one source id.
+
+        A group code shares its weight among its detailed types.
+
+        Args:
+            merged: Dict key -> (name, weight, extra), updated in place.
+            key: Biotope type code (int) or land use name.
+            name: Display name, None for coded types.
+            w: Weight.
+            extra: Extra ZAK entries.
+        """
+        parts = self.detailed(key) if isinstance(key, int) else []
+        if len(parts) > 1:
+            for c in parts:
+                add_candidate(merged, c, name, w / len(parts), extra)
+        else:
+            add_candidate(merged, key, name, w, extra)
+
+    def _soil_fit(self, c, r_lo, r_hi, m_lo, m_hi):
+        """Rates how well a type's plants fit the soil.
+
+        Args:
+            c: Biotope type code or None.
+            r_lo: Lowest soil reaction (EIVE R).
+            r_hi: Highest soil reaction.
+            m_lo: Lowest moisture (EIVE M).
+            m_hi: Highest moisture.
+
+        Returns:
+            Fit in [MIN_FIT, 1], None if unknown.
+        """
+        if c is None or np.isnan(r_lo):
+            return None
+        cr, cm = self.data.community(c)
+        if np.isnan(cr):
+            return None
+        dr = max(0.0, r_lo - cr, cr - r_hi)
+        dm = 0.0 if np.isnan(m_lo) else max(0.0, m_lo - cm, cm - m_hi)
+        return max(MIN_FIT, float(np.exp(-0.5 * (dr**2 + (dm / 2) ** 2))))
 
     @functools.lru_cache(maxsize=None)  # noqa: B019 (one instance per process)
     def detailed(self, c):
@@ -792,19 +838,7 @@ class PointLookup:
             carb = 0.0
             site_info = None
         site = (carb, (r_lo + r_hi) / 2, m_lo, m_hi)
-
-        def fit(c):
-            """Rates the soil fit of a type's plants (None: unknown)."""
-            if c is None or np.isnan(r_lo):
-                return None
-            cr, cm = sd.community(c)
-            if np.isnan(cr):
-                return None
-            dr = max(0.0, r_lo - cr, cr - r_hi)
-            dm = 0.0 if np.isnan(m_lo) else max(0.0, m_lo - cm, cm - m_hi)
-            return max(MIN_FIT, float(np.exp(-0.5 * (dr**2 + (dm / 2) ** 2))))
-
-        fits = [fit(c) for c, *_ in cands]
+        fits = [self._soil_fit(c, r_lo, r_hi, m_lo, m_hi) for c, *_ in cands]
         known = [f for f in fits if f is not None]
         neutral = (
             float(np.median(known)) if known else 1.0

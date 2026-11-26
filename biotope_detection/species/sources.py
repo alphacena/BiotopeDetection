@@ -154,6 +154,37 @@ def ffh_names(ffh_dir):
     return out
 
 
+def block_species(main, block):
+    """Lists the species of one species block of the mapping manual.
+
+    Args:
+        main: Code of the main type the block belongs to, or None.
+        block: Lines of the block, or None.
+
+    Returns:
+        List of (code, species).
+    """
+    if block is None or main is None:
+        return []
+    rows = []
+    text = " ".join(block)
+    # hyphen at line break (epithets like ruta-muraria)
+    text = re.sub(r"-\s+(?=[a-z])", "-", text)
+    # split off "In 33.43 und 33.44 zusätzlich ...:" sub-lists
+    parts = SUBLIST.split(text)
+    # parts: [main text, codes1, text1, codes2, text2, ...] (SUBLIST has one
+    # group)
+    for sp in parse_species(parts[0]):
+        rows.append((main, sp))
+    for i in range(1, len(parts) - 1, 2):
+        codes = [
+            code(*c.split(".")) for c in re.findall(r"\d\d\.\d\d", parts[i])
+        ]
+        for sp in parse_species(parts[i + 1]):
+            rows.extend((c, sp) for c in codes)
+    return rows
+
+
 def manual_species(pdf):
     """Reads the characteristic plants per type from the mapping manual.
 
@@ -174,28 +205,6 @@ def manual_species(pdf):
         None,
         None,
     )  # table of contents has headings but no species blocks
-
-    def flush():
-        """Stores the species of the current block."""
-        if block is None or main is None:
-            return
-        text = " ".join(block)
-        text = re.sub(
-            r"-\s+(?=[a-z])", "-", text
-        )  # hyphen at line break (epithets like ruta-muraria)
-        # split off "In 33.43 und 33.44 zusätzlich ...:" sub-lists
-        parts = SUBLIST.split(text)
-        # parts: [main text, codes1, text1, codes2, text2, ...] (SUBLIST has one
-        # group)
-        for sp in parse_species(parts[0]):
-            rows.append((main, sp))
-        for i in range(1, len(parts) - 1, 2):
-            codes = [
-                code(*c.split(".")) for c in re.findall(r"\d\d\.\d\d", parts[i])
-            ]
-            for sp in parse_species(parts[i + 1]):
-                rows.extend((c, sp) for c in codes)
-
     for line in txt:
         if NOISE.search(line):
             continue
@@ -209,16 +218,16 @@ def manual_species(pdf):
         s = line.strip()
         m = BLOCK_START.match(s)
         if m:
-            flush()
+            rows += block_species(main, block)
             block = [m.group(1)]
             continue
         if block is not None:
             if not s and block and block[-1] == "":
-                flush()
+                rows += block_species(main, block)
                 block = None
                 continue
             if BLOCK_END.match(s) or (h is not None):
-                flush()
+                rows += block_species(main, block)
                 block = None
                 if h:
                     c = code(h.group(1), h.group(2))
@@ -226,8 +235,23 @@ def manual_species(pdf):
                         main = c
                 continue
             block.append(s)
-    flush()
+    rows += block_species(main, block)
     return rows
+
+
+def get_text(url):
+    """Downloads a page as text.
+
+    Args:
+        url: Page URL.
+
+    Returns:
+        Page content.
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    return (
+        urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
+    )
 
 
 def fetch_ffh(out_dir):
@@ -240,17 +264,7 @@ def fetch_ffh(out_dir):
         List of page URLs.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    def get(u):
-        """Downloads a page as text."""
-        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        return (
-            urllib.request.urlopen(req, timeout=60)
-            .read()
-            .decode("utf-8", "ignore")
-        )
-
-    idx = get(INDEX_URL)
+    idx = get_text(INDEX_URL)
     urls = sorted(
         set(
             re.findall(
@@ -262,7 +276,7 @@ def fetch_ffh(out_dir):
     for u in urls:
         f = out_dir / (u.rsplit("/", 1)[1] + ".html")
         if not f.exists():
-            f.write_text(get(u), encoding="utf-8")
+            f.write_text(get_text(u), encoding="utf-8")
             time.sleep(0.5)
     return urls
 

@@ -155,6 +155,34 @@ def parse(zip_path, name):
     return name, len(parcels[0]), len(waters[0])
 
 
+def download_zips(jobs, ready, failed, tmpdir):
+    """Downloads queued Gemarkung zips until the queue is empty.
+
+    Args:
+        jobs: Queue of Gemarkung names to download.
+        ready: Queue receiving (zip path, name) of finished downloads.
+        failed: List receiving (name, error) of failed downloads.
+        tmpdir: Folder for the zips.
+    """
+    while True:
+        try:
+            n = jobs.get_nowait()
+        except queue.Empty:
+            return
+        dest = tmpdir / f"{n}.zip"
+        for attempt in range(4):
+            try:
+                urllib.request.urlretrieve(
+                    URL.format(urllib.parse.quote(n)), dest
+                )
+                ready.put((dest, n))
+                break
+            except Exception as err:  # noqa: BLE001
+                if attempt == 3:
+                    failed.append((n, repr(err)))
+                time.sleep(30 * (attempt + 1))
+
+
 def main():
     """Downloads and parses all missing Gemarkungen in parallel."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -174,29 +202,12 @@ def main():
     for n in todo:
         jobs.put(n)
     failed = []
-
-    def downloader():
-        """Downloads queued zips until the queue is empty."""
-        while True:
-            try:
-                n = jobs.get_nowait()
-            except queue.Empty:
-                return
-            dest = tmpdir / f"{n}.zip"
-            for attempt in range(4):
-                try:
-                    urllib.request.urlretrieve(
-                        URL.format(urllib.parse.quote(n)), dest
-                    )
-                    ready.put((dest, n))
-                    break
-                except Exception as err:  # noqa: BLE001
-                    if attempt == 3:
-                        failed.append((n, repr(err)))
-                    time.sleep(30 * (attempt + 1))
-
     threads = [
-        threading.Thread(target=downloader, daemon=True)
+        threading.Thread(
+            target=download_zips,
+            args=(jobs, ready, failed, tmpdir),
+            daemon=True,
+        )
         for _ in range(a.downloads)
     ]
     for t in threads:
